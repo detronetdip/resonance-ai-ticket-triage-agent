@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ticket Approval — Monk Technologies</title>
+  <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #fff;
+      --ink: #1a2332;
+      --muted: #5c6b7a;
+      --line: #d8dee6;
+      --approve: #1f7a4c;
+      --edit: #1a5f9e;
+      --reject: #a33b3b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+      background: linear-gradient(160deg, #eef3f8, #f7f4ef 55%, #eef6f2);
+      color: var(--ink);
+      min-height: 100vh;
+    }
+    header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255,255,255,0.7);
+      backdrop-filter: blur(8px);
+    }
+    header h1 { margin: 0; font-size: 1.25rem; font-weight: 650; }
+    header p { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9rem; }
+    main { max-width: 820px; margin: 0 auto; padding: 1.5rem; }
+    .empty, .muted { color: var(--muted); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 1.1rem 1.2rem 1.2rem;
+      margin-bottom: 1rem;
+      box-shadow: 0 8px 24px rgba(26, 35, 50, 0.05);
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      align-items: start;
+    }
+    .card h2 { margin: 0; font-size: 1.05rem; line-height: 1.35; }
+    .badge {
+      flex: none;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.25rem 0.55rem;
+      border-radius: 999px;
+      background: #e8eef6;
+      color: #1a5f9e;
+    }
+    .meta { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0.85rem; }
+    .card h3 { margin: 0 0 0.35rem; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .findings { margin: 0 0 1rem; padding-left: 1.1rem; }
+    .findings li { margin: 0.2rem 0; }
+    label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.35rem; }
+    textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0.75rem;
+      font: inherit;
+      line-height: 1.45;
+      resize: vertical;
+      background: #fbfcfd;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.9rem; }
+    .btn {
+      border: 0;
+      border-radius: 8px;
+      padding: 0.55rem 0.9rem;
+      font: inherit;
+      font-weight: 600;
+      color: #fff;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .approve { background: var(--approve); }
+    .edit { background: var(--edit); }
+    .reject { background: var(--reject); }
+    code { font-size: 0.85em; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Ticket Approval Queue</h1>
+    <p>Polling <code>/pending</code> every 5 seconds · Approve, edit, or reject drafted responses</p>
+  </header>
+
+  <main>
+    <div
+      id="queue"
+      hx-get="/pending"
+      hx-trigger="load, every 5s"
+      hx-swap="none"
+    >
+      <p class="muted">Loading pending tickets…</p>
+    </div>
+  </main>
+
+  <script>
+    const queue = document.getElementById("queue");
+
+    function esc(s) {
+      return String(s ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function render(items) {
+      if (!items.length) {
+        queue.innerHTML = '<p class="muted empty">No tickets waiting for approval.</p>';
+        return;
+      }
+      queue.innerHTML = items.map(({ thread_id, payload }) => {
+        const raw = payload.raw || {};
+        const draft = payload.draft || {};
+        const classification = payload.classification || {};
+        const subject = draft.subject || raw.subject || "(no subject)";
+        const category = classification.category || "unknown";
+        const severity = payload.severity || "?";
+        const findings = (payload.findings || [])
+          .map((f) => `<li>${esc(f.claim || JSON.stringify(f))}</li>`)
+          .join("") || '<li class="muted">No findings</li>';
+        return `
+<article class="card" id="card-${esc(thread_id)}" data-thread="${esc(thread_id)}">
+  <div class="card-head">
+    <h2>${esc(subject)}</h2>
+    <span class="badge">${esc(category)} · ${esc(severity)}</span>
+  </div>
+  <p class="meta">Thread <code>${esc(thread_id.slice(0, 12))}…</code> · From ${esc(raw.sender || "?")}</p>
+  <h3>Findings</h3>
+  <ul class="findings">${findings}</ul>
+  <label for="body-${esc(thread_id)}">Draft response</label>
+  <textarea id="body-${esc(thread_id)}" rows="8">${esc(draft.body || "")}</textarea>
+  <div class="actions">
+    <button class="btn approve" type="button" onclick="decide('${esc(thread_id)}', 'approve')">Approve</button>
+    <button class="btn edit" type="button" onclick="decide('${esc(thread_id)}', 'edit')">Save &amp; Approve as Edit</button>
+    <button class="btn reject" type="button" onclick="decide('${esc(thread_id)}', 'reject')">Reject</button>
+  </div>
+</article>`;
+      }).join("");
+    }
+
+    async function decide(threadId, action) {
+      const card = document.getElementById(`card-${threadId}`);
+      const textarea = document.getElementById(`body-${threadId}`);
+      const buttons = card ? card.querySelectorAll("button") : [];
+      buttons.forEach((b) => (b.disabled = true));
+
+      const body = {
+        action,
+        edited_body: action === "edit" ? (textarea?.value ?? null) : null,
+      };
+
+      try {
+        const res = await fetch(`/approve/${threadId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || `Approve failed (${res.status})`);
+          buttons.forEach((b) => (b.disabled = false));
+          return;
+        }
+        card?.remove();
+        if (!queue.querySelector(".card")) {
+          queue.innerHTML = '<p class="muted empty">No tickets waiting for approval.</p>';
+        }
+      } catch (e) {
+        alert(String(e));
+        buttons.forEach((b) => (b.disabled = false));
+      }
+    }
+
+    // HTMX fetches /pending as JSON; intercept and render cards.
+    document.body.addEventListener("htmx:beforeSwap", (evt) => {
+      if (evt.detail.target !== queue) return;
+      evt.detail.shouldSwap = false;
+      try {
+        const data = JSON.parse(evt.detail.xhr.responseText);
+        render(data.pending || []);
+      } catch (e) {
+        queue.innerHTML = `<p class="muted">Failed to load pending: ${esc(e)}</p>`;
+      }
+    });
+  </script>
+</body>
+</html>
